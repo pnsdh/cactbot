@@ -20,6 +20,7 @@ jobs:
       base: ${{ steps.version.outputs.base }}
       version: ${{ steps.version.outputs.version }}
       prev: ${{ steps.version.outputs.prev }}
+      upstream: ${{ steps.upstream.outputs.list }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
@@ -50,6 +51,28 @@ jobs:
             echo "prev=$prev"
           } >> $GITHUB_OUTPUT
 
+      # Upstream's commits merged since the previous release, for the release notes: Fork Sync
+      # merges them, so they are no pull requests of this fork and --generate-notes leaves them out.
+      - name: List Upstream Changes
+        id: upstream
+        if: steps.version.outputs.skip != 'true'
+        shell: bash
+        env:
+          SHA: ${{ steps.version.outputs.sha }}
+          PREV: ${{ steps.version.outputs.prev }}
+        run: |
+          {
+            echo 'list<<UPSTREAM_EOF'
+            if [ -n "$PREV" ]; then
+              pulls=https://github.com/OverlayPlugin/cactbot/pull
+              git fetch -q https://github.com/OverlayPlugin/cactbot.git main
+              upbase=$(git merge-base "$SHA" FETCH_HEAD)
+              git log --no-merges --format='* %s' "$upbase" --not "$PREV" |
+                sed -E 's|\(#([0-9]+)\)$|([#\1]('"$pulls"'/\1))|'
+            fi
+            echo 'UPSTREAM_EOF'
+          } >> "$GITHUB_OUTPUT"
+
   release:
     runs-on: windows-latest
     needs: prepare
@@ -61,6 +84,7 @@ jobs:
       BASE: ${{ needs.prepare.outputs.base }}
       VERSION: ${{ needs.prepare.outputs.version }}
       PREV: ${{ needs.prepare.outputs.prev }}
+      UPSTREAM: ${{ needs.prepare.outputs.upstream }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v6
@@ -159,8 +183,12 @@ jobs:
           if [ -n "$PREV" ]; then
             notes_args=(--notes-start-tag "$PREV")
           fi
+          notes="본가 v${BASE} 기반. 설치·업데이트 방법: ${README_URL}"
+          if [ -n "$UPSTREAM" ]; then
+            notes+=$'\n\n## 본가에서 들어온 변경\n'"$UPSTREAM"
+          fi
           gh release create "v${VERSION}" "cactbot-${VERSION}.zip" \
             --target "$SHA" \
             --title "$VERSION" \
-            --notes "본가 v${BASE} 기반. 설치·업데이트 방법: ${README_URL}" \
+            --notes "$notes" \
             --generate-notes "${notes_args[@]}"
