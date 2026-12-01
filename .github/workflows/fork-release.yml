@@ -177,18 +177,26 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          REPO: ${{ github.repository }}
           README_URL: ${{ github.server_url }}/${{ github.repository }}#readme
         run: |
-          notes_args=()
-          if [ -n "$PREV" ]; then
-            notes_args=(--notes-start-tag "$PREV")
-          fi
           notes="본가 v${BASE} 기반. 설치·업데이트 방법: ${README_URL}"
           if [ -n "$UPSTREAM" ]; then
             notes+=$'\n\n## 본가에서 들어온 변경\n'"$UPSTREAM"
           fi
+          # This fork's pull requests as GitHub lists them, shortened for the ACT update dialog
+          # (a Korean heading, "(#N)" links instead of "by @user in <url>").
+          gen_args=(-f "tag_name=v${VERSION}" -f "target_commitish=${SHA}")
+          if [ -n "$PREV" ]; then
+            gen_args+=(-f "previous_tag_name=${PREV}")
+          fi
+          prs=$(gh api "repos/${REPO}/releases/generate-notes" "${gen_args[@]}" --jq .body |
+            sed -E \
+              -e "s|^## What's Changed\$|## 포크 변경|" \
+              -e 's|^\* (.*) by @[^ ]+ in (https://[^ ]+/pull/([0-9]+))$|* \1 ([#\3](\2))|' \
+              -e 's|^\*\*Full Changelog\*\*: (https://[^ ]+)$|[전체 변경 비교](\1)|')
+          notes+=$'\n\n'"$prs"
           gh release create "v${VERSION}" "cactbot-${VERSION}.zip" \
             --target "$SHA" \
             --title "$VERSION" \
-            --notes "$notes" \
-            --generate-notes "${notes_args[@]}"
+            --notes "$notes"
